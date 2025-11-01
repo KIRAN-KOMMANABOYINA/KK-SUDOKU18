@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>KK-Sudoku Solver</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: linear-gradient(135deg, #1e3c72, #2a5298);
+      color: #fff;
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    h1 {
+      font-size: 2.4rem;
+      color: #00ffff;
+      text-shadow: 0 0 12px #00ffff;
+      margin: 18px 0;
+      text-align: center;
+    }
+
+    .grid-wrap {
+      display: inline-block;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.04);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+    }
+
+    table {
+      border-collapse: collapse;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 0 18px rgba(0, 255, 255, 0.12);
+    }
+
+    td {
+      border: 1.5px solid #00ffff;
+      width: 48px;
+      height: 48px;
+      text-align: center;
+      vertical-align: middle;
+      background-color: rgba(255,255,255,0.07);
+      transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
+      padding: 0;
+    }
+
+    td:hover { transform: scale(1.04); box-shadow: 0 0 8px #90e0ef; }
+
+    input.cell {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: #fff;
+      font-size: 1.25rem;
+      text-align: center;
+      outline: none;
+      caret-color: #fff;
+    }
+    input.cell:focus {
+      background-color: rgba(144,224,239,0.12);
+      box-shadow: 0 0 8px #00ffff;
+    }
+
+    /* thicker lines for subgrids */
+    td:nth-child(3n+1) { border-left-width: 3px; }
+    tr:nth-child(3n+1) td { border-top-width: 3px; }
+
+    .controls {
+      margin-top: 14px;
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    button {
+      padding: 10px 18px;
+      font-size: 1rem;
+      border-radius: 10px;
+      border: none;
+      background-color: #00ffff;
+      color: #1e3c72;
+      cursor: pointer;
+      box-shadow: 0 0 20px rgba(0,255,255,0.15);
+      transition: transform .12s, box-shadow .12s;
+    }
+    button:hover { transform: translateY(-2px); box-shadow: 0 0 28px rgba(0,255,255,0.22); }
+
+    #status {
+      margin-top: 14px;
+      min-height: 42px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      text-align: center;
+      font-weight: 600;
+      display: none;
+    }
+
+    .ok { background: #00fff0; color: #063; box-shadow: 0 0 28px rgba(0,255,240,0.16); }
+    .bad { background: #ff7b7b; color: #600; box-shadow: 0 0 28px rgba(255,123,123,0.12); }
+
+    /* invalid cell highlight */
+    .invalid {
+      box-shadow: 0 0 14px 3px rgba(255, 80, 80, 0.45) !important;
+      border-color: #ff4d4d !important;
+    }
+
+    /* make solved cells a bit brighter */
+    .solved-cell { background-color: rgba(255,255,255,0.10); font-weight:700; }
+
+    @media (max-width:520px){
+      td { width: 40px; height: 40px; }
+      input.cell { font-size: 1.05rem; }
+    }
+  </style>
+</head>
+<body>
+  <h1>KK-Sudoku Solver</h1>
+
+  <div class="grid-wrap" id="gridWrap">
+    <table id="sudoku-grid" aria-label="Sudoku grid">
+      <tbody id="grid-body"></tbody>
+    </table>
+  </div>
+
+  <div class="controls">
+    <button id="solveBtn">Solve Sudoku</button>
+    <button id="resetBtn">Reset</button>
+    <button id="exampleBtn">Load Example</button>
+  </div>
+
+  <div id="status"></div>
+
+  <script>
+    // create grid & inputs
+    const gridBody = document.getElementById('grid-body');
+    for (let r = 0; r < 9; r++) {
+      const tr = document.createElement('tr');
+      for (let c = 0; c < 9; c++) {
+        const td = document.createElement('td');
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.maxLength = 1;
+        inp.className = 'cell';
+        inp.id = `cell${r}_${c}`;
+        inp.autocomplete = 'off';
+        // restrict keystrokes
+        inp.addEventListener('input', (e) => {
+          const v = e.target.value;
+          // keep only first digit 1-9
+          const m = v.match(/[1-9]/);
+          e.target.value = m ? m[0] : '';
+          // remove invalid highlight as user types
+          e.target.classList.remove('invalid');
+        });
+        // allow arrow navigation and backspace
+        inp.addEventListener('keydown', (e) => {
+          const key = e.key;
+          const idParts = e.target.id.match(/cell(\d+)_(\d+)/);
+          if (!idParts) return;
+          const row = parseInt(idParts[1], 10);
+          const col = parseInt(idParts[2], 10);
+
+          if (key === 'ArrowLeft' && col > 0) document.getElementById(`cell${row}_${col-1}`).focus();
+          if (key === 'ArrowRight' && col < 8) document.getElementById(`cell${row}_${col+1}`).focus();
+          if (key === 'ArrowUp' && row > 0) document.getElementById(`cell${row-1}_${col}`).focus();
+          if (key === 'ArrowDown' && row < 8) document.getElementById(`cell${row+1}_${col}`).focus();
+        });
+
+        td.appendChild(inp);
+        tr.appendChild(td);
+      }
+      gridBody.appendChild(tr);
+    }
+
+    const statusDiv = document.getElementById('status');
+    const solveBtn = document.getElementById('solveBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const exampleBtn = document.getElementById('exampleBtn');
+
+    function getBoard() {
+      const board = new Array(9).fill(null).map(_ => new Array(9).fill('.'));
+      for (let i=0;i<9;i++){
+        for (let j=0;j<9;j++){
+          const v = document.getElementById(`cell${i}_${j}`).value.trim();
+          board[i][j] = (/^[1-9]$/.test(v) ? v : '.');
+        }
+      }
+      return board;
+    }
+
+    function setBoard(board, markSolved=false) {
+      for (let i=0;i<9;i++){
+        for (let j=0;j<9;j++){
+          const el = document.getElementById(`cell${i}_${j}`);
+          el.value = board[i][j] === '.' ? '' : board[i][j];
+          el.classList.remove('invalid');
+          if (markSolved) el.classList.add('solved-cell'); else el.classList.remove('solved-cell');
+        }
+      }
+    }
+
+    // Validate board: returns {valid: bool, reason: string, invalidCells: [[r,c], ...]}
+    function validateBoard(board) {
+      const invalid = [];
+      // check characters already sanitized: only '1'-'9' or '.'
+      // Check duplicates in rows, cols, boxes
+      for (let i=0;i<9;i++){
+        const seenRow = {};
+        const seenCol = {};
+        for (let j=0;j<9;j++){
+          const vRow = board[i][j];
+          if (vRow !== '.') {
+            if (seenRow[vRow]) {
+              invalid.push([i, j], [i, seenRow[vRow]-1]); // mark both duplicates (store index+1)
+            } else seenRow[vRow] = j+1;
+          }
+          const vCol = board[j][i];
+          if (vCol !== '.') {
+            if (seenCol[vCol]) {
+              invalid.push([j, i], [seenCol[vCol]-1, i]);
+            } else seenCol[vCol] = j+1;
+          }
+        }
+      }
+      // Check boxes
+      for (let br=0;br<3;br++){
+        for (let bc=0;bc<3;bc++){
+          const map = {};
+          for (let r=0;r<3;r++){
+            for (let c=0;c<3;c++){
+              const rr = br*3 + r;
+              const cc = bc*3 + c;
+              const v = board[rr][cc];
+              if (v !== '.') {
+                if (map[v]) {
+                  invalid.push([rr, cc], [map[v][0], map[v][1]]);
+                } else map[v] = [rr, cc];
+              }
+            }
+          }
+        }
+      }
+
+      // de-duplicate invalid coords
+      const keySet = new Set();
+      const uniqueInvalid = [];
+      for (const [r,c] of invalid) {
+        const k = r + '-' + c;
+        if (!keySet.has(k)) { keySet.add(k); uniqueInvalid.push([r,c]); }
+      }
+
+      if (uniqueInvalid.length > 0) {
+        return { valid: false, reason: 'Duplicate value(s) found in row/column/box.', invalidCells: uniqueInvalid };
+      }
+      // also check for any stray non-digit (shouldn't happen due to input sanitation)
+      for (let i=0;i<9;i++){
+        for (let j=0;j<9;j++){
+          if (!/^[1-9.]$/.test(board[i][j])) {
+            return { valid: false, reason: 'Invalid character present (only digits 1-9 allowed).', invalidCells: [[i,j]] };
+          }
+        }
+      }
+      return { valid: true, reason: 'Board valid', invalidCells: [] };
+    }
+
+    // standard backtracking solver (works with '.' and '1'..'9')
+    function isSafe(board, row, col, ch) {
+      // row & col
+      for (let i=0;i<9;i++){
+        if (board[row][i] === ch) return false;
+        if (board[i][col] === ch) return false;
+      }
+      const sr = row - row%3;
+      const sc = col - col%3;
+      for (let i=sr;i<sr+3;i++){
+        for (let j=sc;j<sc+3;j++){
+          if (board[i][j] === ch) return false;
+        }
+      }
+      return true;
+    }
+
+    function solveBacktrack(board) {
+      for (let r=0;r<9;r++){
+        for (let c=0;c<9;c++){
+          if (board[r][c] === '.') {
+            for (let n=1;n<=9;n++){
+              const ch = n.toString();
+              if (isSafe(board, r, c, ch)) {
+                board[r][c] = ch;
+                if (solveBacktrack(board)) return true;
+                board[r][c] = '.';
+              }
+            }
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function highlightInvalid(cells) {
+      // remove existing invalid classes
+      document.querySelectorAll('.cell.invalid').forEach(el => el.classList.remove('invalid'));
+      for (const [r,c] of cells) {
+        const el = document.getElementById(`cell${r}_${c}`);
+        if (el) el.classList.add('invalid');
+      }
+    }
+
+    function showStatus(message, ok=true) {
+      statusDiv.textContent = message;
+      statusDiv.className = ok ? 'ok' : 'bad';
+      statusDiv.style.display = 'block';
+    }
+
+    function hideStatus() {
+      statusDiv.style.display = 'none';
+      statusDiv.textContent = '';
+      statusDiv.className = '';
+    }
+
+    // Solve button handler
+    solveBtn.addEventListener('click', () => {
+      hideStatus();
+      // clear previous solved highlight
+      document.querySelectorAll('.cell.solved-cell').forEach(e => e.classList.remove('solved-cell'));
+      // clear invalid highlights before validation
+      document.querySelectorAll('.cell.invalid').forEach(e => e.classList.remove('invalid'));
+
+      const board = getBoard();
+
+      // quick check for illegal characters (shouldn't occur), highlight them
+      const badChars = [];
+      for (let i=0;i<9;i++){
+        for (let j=0;j<9;j++){
+          if (!/^[1-9.]$/.test(board[i][j])) badChars.push([i,j]);
+        }
+      }
+      if (badChars.length>0) {
+        highlightInvalid(badChars);
+        showStatus('Invalid character(s). Only digits 1-9 are allowed.', false);
+        return;
+      }
+
+      // validate for duplicates
+      const validation = validateBoard(board);
+      if (!validation.valid) {
+        highlightInvalid(validation.invalidCells);
+        showStatus(validation.reason, false);
+        return;
+      }
+
+      // attempt solve
+      const copy = board.map(row => row.slice());
+      const ok = solveBacktrack(copy);
+      if (ok) {
+        setBoard(copy, true);
+        showStatus('Sudoku solved successfully!', true);
+      } else {
+        // If solver can't find a solution, show unsolved status but keep original input visible
+        showStatus('Unable to solve the Sudoku. Please check inputs or puzzle validity.', false);
+      }
+    });
+
+    // Reset handler: always clears everything and removes highlights/messages
+    resetBtn.addEventListener('click', () => {
+      for (let i=0;i<9;i++){
+        for (let j=0;j<9;j++){
+          const el = document.getElementById(`cell${i}_${j}`);
+          el.value = '';
+          el.classList.remove('invalid');
+          el.classList.remove('solved-cell');
+        }
+      }
+      hideStatus();
+      // focus first cell
+      document.getElementById('cell0_0').focus();
+    });
+
+    // small example loader for testing
+    exampleBtn.addEventListener('click', () => {
+      const example = [
+        ['5','3','.','.','7','.','.','.','.'],
+        ['6','.','.','1','9','5','.','.','.'],
+        ['.','9','8','.','.','.','.','6','.'],
+        ['8','.','.','.','6','.','.','.','3'],
+        ['4','.','.','8','.','3','.','.','1'],
+        ['7','.','.','.','2','.','.','.','6'],
+        ['.','6','.','.','.','.','2','8','.'],
+        ['.','.','.','4','1','9','.','.','5'],
+        ['.','.','.','.','8','.','.','7','9']
+      ];
+      setBoard(example, false);
+      hideStatus();
+    });
+
+    // focus top-left when page loads
+    document.getElementById('cell0_0').focus();
+  </script>
+</body>
+</html>
